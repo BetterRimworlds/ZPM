@@ -1,3 +1,7 @@
+## Unreleased
+
+* **[2026-09-06]** Added `CompZPMBattery.SetFullyDepleted()` to zero stored watt-days and Dark Energy. `SetStoredEnergyPct(0)` still leaves the Dark Energy reserve intact.
+
 ## v2.2.0
 
 * **[2026-07-03 13:37:09 COT]** Disable the huge ZPM explosions if a Stargate is on the same power grid.

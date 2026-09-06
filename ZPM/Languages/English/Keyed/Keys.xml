@@ -2,6 +2,7 @@
 <LanguageData>
     <!-- ZPM Module -->
     <BRW.ZPM.DarkEnergyReserve>Dark Energy Reserve</BRW.ZPM.DarkEnergyReserve>
+    <BRW.ZPM.GridExcess>Grid excess: {0} W ({1} Wd stored)</BRW.ZPM.GridExcess>
 
     <!-- ZPM Discharge Incident -->
     <BRW.ZPM.Meltdown>A ZPM has melted down!</BRW.ZPM.Meltdown>

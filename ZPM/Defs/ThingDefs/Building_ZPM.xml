@@ -19,7 +19,7 @@
         <castEdgeShadows>true</castEdgeShadows>
         <fillPercent>1</fillPercent>
         <specialDisplayRadius>1</specialDisplayRadius>
-        <tickerType>Rare</tickerType>
+        <tickerType>Normal</tickerType>
         <statBases>
             <WorkToMake>30000</WorkToMake>
             <MaxHitPoints>1000000</MaxHitPoints>
@@ -35,7 +35,7 @@
         <comps>
             <li Class="BetterRimworlds.ZPM.CompProperties_ZPMBattery">
                 <storedEnergyMax>25000</storedEnergyMax>
-                <efficiency>1.5</efficiency>
+                <efficiency>1.0</efficiency>
                 <transmitsPower>true</transmitsPower>
                 <shortCircuitInRain>false</shortCircuitInRain>
                 <exposedDischargeMultiplier>10</exposedDischargeMultiplier>
