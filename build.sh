@@ -1,12 +1,5 @@
 #!/bin/bash
 
-# Check if inotifywait is installed
-if [ -z "$(which inotifywait)" ]; then
-    echo "inotifywait not installed."
-    echo "Install the inotify-tools package and try again."
-    exit 1
-fi
-
 # Directory to monitor for changes
 dir="./Source"
 MOD=$(basename $PWD)
@@ -15,9 +8,9 @@ MOD=$(basename $PWD)
 solutionPath="Source/${MOD}.sln"
 
 # Define an array of configurations
-configurations=("v1.2" "v1.3" "v1.4" "v1.5" "v1.6")
+netframework_configurations=("v1.2" "v1.3" "v1.4" "v1.5" "v1.6")
 
-dotnet restore "$solutionPath"
+dotnet restore "$solutionPath" || exit 1
 
 function sync_mod() {
     # Copy over the mod directory.
@@ -31,25 +24,35 @@ function sync_mod() {
     rm -rf /rimworld/1.4/Mods/${MOD}
     rm -rf /rimworld/1.5/Mods/${MOD}
     rm -rf /rimworld/1.6/Mods/${MOD}
-    rm -rf /rimworld/1.6-steam/Mods/${MOD}
+    rm -rf /rimworld/1.7-steam/Mods/${MOD}
 
     cp -af /rimworld/1.2/Mods/${MOD} /rimworld/1.3/Mods
     cp -af /rimworld/1.2/Mods/${MOD} /rimworld/1.4/Mods
     cp -af /rimworld/1.2/Mods/${MOD} /rimworld/1.5/Mods
     cp -af /rimworld/1.2/Mods/${MOD} /rimworld/1.6/Mods
-    cp -af /rimworld/1.2/Mods/${MOD} /rimworld/1.6-steam/Mods
+    cp -af /rimworld/1.2/Mods/${MOD} /rimworld/1.7-steam/Mods
 }
 
 function build() {
     rm -rf /rimworld/1.2/Mods/${MOD}
 
     # Loop through each configuration and build it
-    for config in "${configurations[@]}"; do
+    local pids=() pid failed=0
+    for config in "${netframework_configurations[@]}"; do
         echo "Building for configuration: $config"
         dotnet build --no-restore "$solutionPath" --configuration "Release $config" &
+        pids+=("$!")
     done
 
-    wait  # Blocks until all background jobs finish
+    for pid in "${pids[@]}"; do
+        wait "$pid" || failed=1
+    done
+    if (( failed )); then
+        echo "A .NET Framework build failed; skipping sync." >&2
+        return 1
+    fi
+
+    dotnet build "$solutionPath" --configuration "Release v1.7" || return 1
 
     sync_mod
 
@@ -57,22 +60,3 @@ function build() {
 }
 
 build
-
-if [ "$1" == "1" ]; then
-    echo "Done"
-    exit
-fi
-
-# Watch for changes to .cs and XML files in the directory and subdirectories
-inotifywait --recursive --monitor --format "%e %w%f" \
-    --exclude '/\.idea($|/)' \
-    --event modify,move,create,delete "$dir" "$MOD" |
-    while read event fullpath; do
-        if [[ "$fullpath" == "$dir"* && "$fullpath" == *.cs ]]; then
-            echo "Running build for $fullpath"
-            build
-        elif [[ "$fullpath" == "$MOD"* && "$fullpath" == *.xml ]]; then
-            echo "Running sync_mod for $fullpath"
-            sync_mod
-        fi
-    done
