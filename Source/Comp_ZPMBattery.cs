@@ -34,22 +34,62 @@ public class CompZPMBattery : CompPowerBattery
     private CompProperties_ZPMBattery ZPMProps => (CompProperties_ZPMBattery)props;
     private int lastUnroofWarningTick;
 
-    private int darkEnergyReserve = 7500; // Starting dark energy reserve
-    private int maxDarkEnergy = -1; // Will be calculated based on storedEnergyMax
+    private const float MinEfficiency = 0.001f; // 0.1% when Dark Energy is empty
+    private const float DarkEnergyToWattRatio = 10f; // 1 DE converts into 10 Wd
+    // At 25,000 Wd, idle drain rises from 25 W to 475 W over 100 days.
+    private const float InitialIdleDrainWatts = 25f;
+    private const float FinalIdleDrainWatts = 475f;
+
+    private float darkEnergyReserve = 7500f; // Starting dark energy reserve
+    private int maxDarkEnergy = -1; // Recalculated from storedEnergyMax on spawn
+    private float pendingStoredEnergy;
 
     // Tracks StoredEnergy across ticks so a vanilla ShortCircuit drain can be
     // refunded while a Stargate stabilizes the grid. -1 = uninitialized.
     private float lastStoredEnergy = -1f;
 
+    public float CurrentEfficiency
+    {
+        get
+        {
+            if (maxDarkEnergy <= 0)
+            {
+                return MinEfficiency;
+            }
+
+            float t = Mathf.Clamp01(darkEnergyReserve / maxDarkEnergy);
+            return Mathf.Lerp(MinEfficiency, 1f, t);
+        }
+    }
+
     public override void PostSpawnSetup(bool respawningAfterLoad)
     {
         base.PostSpawnSetup(respawningAfterLoad);
 
-        // Calculate max dark energy based on stored energy max (125% of battery capacity)
-        if (maxDarkEnergy == -1)
+        // Dark Energy cap is 2× battery watt-days (25,000 → 50,000). Always
+        // recompute so older saves that stored 1.25× (31,250) pick up the new max.
+        maxDarkEnergy = (int)Math.Ceiling(Props.storedEnergyMax * 2f);
+        if (darkEnergyReserve > maxDarkEnergy)
         {
-            maxDarkEnergy = (int)Math.Ceiling(Props.storedEnergyMax * 1.25f);
+            darkEnergyReserve = maxDarkEnergy;
         }
+    }
+
+    // Zeros stored watt-days AND the Dark Energy reserve. CompPowerBattery.SetStoredEnergyPct(0)
+    // only empties the battery bar; the default 7,500 DE would immediately start converting
+    // into stored watts, so that call is not lore-depleted. Spawn defaults are unchanged.
+    public void SetFullyDepleted()
+    {
+        if (StoredEnergy > 0f)
+        {
+            DrawPower(StoredEnergy);
+        }
+
+        darkEnergyReserve = 0f;
+        pendingStoredEnergy = 0f;
+        // CompTick refunds large StoredEnergy drops while a Stargate is on the grid.
+        // Pin the snapshot so this drain is not treated as a short-circuit.
+        lastStoredEnergy = StoredEnergy;
     }
 
     // A Stargate anywhere on the same PowerNet stabilizes the ZPM.
@@ -120,8 +160,22 @@ public class CompZPMBattery : CompPowerBattery
             float threshold = Props.storedEnergyMax * 0.10f;
             if (drop > threshold)
             {
-                AddEnergy(drop);
+                AddEnergyRaw(drop);
+                lastStoredEnergy = StoredEnergy;
             }
+        }
+
+        // CompPowerBattery.AddEnergy is not virtual; PowerNet already stored the
+        // incoming watt-days at XML efficiency 1.0. Re-scale that dump to
+        // CurrentEfficiency (vanilla battery rules) and bank 10× as Dark Energy.
+        ApplyIncomingDarkEnergy();
+
+        // Both reserves discharge together; exposure retains its 250-tick cadence.
+        HandleDarkEnergyMechanics();
+
+        if (parent.IsHashIntervalTick(250))
+        {
+            CheckExposedDischarge();
         }
 
         lastStoredEnergy = StoredEnergy;
@@ -131,36 +185,99 @@ public class CompZPMBattery : CompPowerBattery
     {
         base.CompTickRare();
 
-        bool stargateStabilized = StargateOnGrid();
-
-        HandleDarkEnergyMechanics();
-
-        // Exposed-to-air discharge ALWAYS runs, Stargate or not.
+        // Fallback if the def is still Rare-ticked.
+        if (lastStoredEnergy < 0f) lastStoredEnergy = StoredEnergy;
+        HandleDarkEnergyMechanics(250);
         CheckExposedDischarge();
+        lastStoredEnergy = StoredEnergy;
     }
 
-    private void HandleDarkEnergyMechanics()
+    // Adds watt-days to the battery without applying CurrentEfficiency or
+    // siphoning Dark Energy. Used for DE conversion and short-circuit refunds.
+    private void AddEnergyRaw(float wattDays)
     {
-        // Check if PowerNet exists before accessing it
-        if (PowerNet == null) return;
-
-        // Charge dark energy when there's excess power on the grid
-        if (PowerNet.CurrentEnergyGainRate() > 0.01f)
+        if (wattDays <= 0f)
         {
-            darkEnergyReserve += 100;
+            return;
         }
 
-        // Cap dark energy at maximum
+        float xmlEfficiency = Props.efficiency;
+        if (xmlEfficiency <= 0f)
+        {
+            xmlEfficiency = 1f;
+        }
+
+        // AddEnergy multiplies by XML efficiency; divide first so the stored
+        // amount is exactly wattDays when XML efficiency is 1.0.
+        AddEnergy(wattDays / xmlEfficiency);
+    }
+
+    private void ApplyIncomingDarkEnergy()
+    {
+        float gained = StoredEnergy - lastStoredEnergy;
+        if (gained <= 0f)
+        {
+            return;
+        }
+
+        // PowerNet already dumped `gained` at XML efficiency 1.0. A normal
+        // battery would have stored gained × efficiency, so draw back the
+        // wasted slice. At 100% this is a no-op and the bar ticks like vanilla.
+        float keep = gained * CurrentEfficiency;
+        float waste = gained - keep;
+        if (waste > 0f)
+        {
+            DrawPower(Mathf.Min(waste, StoredEnergy));
+        }
+
+        AddDarkEnergy(keep * DarkEnergyToWattRatio);
+    }
+
+    private void AddDarkEnergy(float amount)
+    {
+        if (amount <= 0f || maxDarkEnergy <= 0)
+        {
+            return;
+        }
+
+        darkEnergyReserve = Mathf.Min(maxDarkEnergy, darkEnergyReserve + amount);
+    }
+
+    private void HandleDarkEnergyMechanics(int elapsedTicks = 1)
+    {
         if (darkEnergyReserve > maxDarkEnergy)
         {
             darkEnergyReserve = maxDarkEnergy;
         }
 
-        // Auto-discharge dark energy when battery drops below 75%
-        if (StoredEnergyPct < 0.75f && darkEnergyReserve >= 1000)
+        if (StargateOnGrid()) return;
+
+        float beforeDrain = Mathf.Max(StoredEnergy, lastStoredEnergy);
+        float surplusWd = PowerNet != null ? PowerNet.CurrentEnergyGainRate() : 0f;
+        if (surplusWd <= 0f && StoredEnergy > 0f && Props.storedEnergyMax > 0f)
         {
-            AddEnergy(1000f);
-            darkEnergyReserve -= 1000;
+            float consumedFraction = 1f - Mathf.Clamp01(StoredEnergy / Props.storedEnergyMax);
+            float rateSquaredRange = FinalIdleDrainWatts * FinalIdleDrainWatts
+                - InitialIdleDrainWatts * InitialIdleDrainWatts;
+            double watts = Math.Sqrt(InitialIdleDrainWatts * InitialIdleDrainWatts
+                + rateSquaredRange * consumedFraction);
+            double days = elapsedTicks / 60000.0;
+            float loss = (float)(watts * days
+                + rateSquaredRange * days * days / (4.0 * Props.storedEnergyMax));
+            // Accumulate sub-float-resolution losses at high stored energy.
+            pendingStoredEnergy += loss;
+            if (pendingStoredEnergy >= 0.01f || pendingStoredEnergy >= StoredEnergy)
+            {
+                DrawPower(Mathf.Min(pendingStoredEnergy, StoredEnergy));
+                pendingStoredEnergy = 0f;
+            }
+        }
+
+        // Match the fractional electrical loss, including ordinary grid consumption.
+        // Never refill the electrical reserve from DE or force old saves to full DE.
+        if (beforeDrain > 0f && StoredEnergy < beforeDrain)
+        {
+            darkEnergyReserve *= Mathf.Clamp01(StoredEnergy / beforeDrain);
         }
     }
 
@@ -394,22 +511,27 @@ public class CompZPMBattery : CompPowerBattery
     public override void PostExposeData()
     {
         base.PostExposeData();
-        Scribe_Values.Look(ref darkEnergyReserve, "darkEnergyReserve", 7500); // Use starting value as default
+        Scribe_Values.Look(ref darkEnergyReserve, "darkEnergyReserve", 7500f);
         Scribe_Values.Look(ref maxDarkEnergy, "maxDarkEnergy", -1);
         Scribe_Values.Look(ref lastStoredEnergy, "lastStoredEnergy", -1f);
+        Scribe_Values.Look(ref pendingStoredEnergy, "pendingStoredEnergy", 0f);
     }
 
     public override string CompInspectStringExtra()
     {
-        string baseString = base.CompInspectStringExtra();
-        string darkEnergyString = "BRW.ZPM.DarkEnergyReserve".Translate() + ": " + this.darkEnergyReserve + " / " + this.maxDarkEnergy;
+        // Rebuild instead of calling base: vanilla prints XML efficiency (1.0),
+        // not the live Dark Energy–scaled value.
+        string text = "PowerBatteryStored".Translate() + ": " + StoredEnergy.ToString("F0") + " / " + Props.storedEnergyMax.ToString("F0") + " Wd";
+        text += "\n" + "PowerBatteryEfficiency".Translate() + ": " + (CurrentEfficiency * 100f).ToString("F0") + "%";
+        text += "\n" + "BRW.ZPM.DarkEnergyReserve".Translate() + ": " + darkEnergyReserve.ToString("F0") + " / " + maxDarkEnergy;
 
-        if (string.IsNullOrEmpty(baseString))
+        float surplusW = 0f;
+        if (PowerNet != null)
         {
-            return darkEnergyString;
+            surplusW = PowerNet.CurrentEnergyGainRate() / CompPower.WattsToWattDaysPerTick;
         }
-
-        return baseString + "\n" + darkEnergyString;
+        text += "\n" + "BRW.ZPM.GridExcess".Translate(surplusW.ToString("F0"), StoredEnergy.ToString("F0"));
+        return text;
     }
 }
 
