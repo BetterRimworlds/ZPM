@@ -48,6 +48,15 @@ public class CompZPMBattery : CompPowerBattery
     // refunded while a Stargate stabilizes the grid. -1 = uninitialized.
     private float lastStoredEnergy = -1f;
 
+    // Cache for StargateOnGrid() to avoid scanning all PowerNet lists every tick.
+    private const int StargateCacheIntervalTicks = 250;
+    private PowerNet? cachedStargateNet;
+    private int cachedTransmitterCount = -1;
+    private int cachedBatteryCount = -1;
+    private int cachedPowerCompCount = -1;
+    private int cachedStargateTick = -1;
+    private bool cachedStargateOnGrid;
+
     public float CurrentEfficiency
     {
         get
@@ -97,27 +106,71 @@ public class CompZPMBattery : CompPowerBattery
     // short-circuit discharge, but NOT the exposed-to-air discharge.
     private bool StargateOnGrid()
     {
-        if (PowerNet == null) return false;
-
-        foreach (var transmitter in PowerNet.transmitters)
+        PowerNet net = PowerNet;
+        if (net == null)
         {
-            if (transmitter?.parent?.def?.defName == "Stargate")
-                return true;
+            cachedStargateNet = null;
+            cachedStargateOnGrid = false;
+            return false;
         }
 
-        foreach (var battery in PowerNet.batteryComps)
+        int now = Find.TickManager.TicksGame;
+        int transmitterCount = net.transmitters.Count;
+        int batteryCount = net.batteryComps.Count;
+        int powerCompCount = net.powerComps.Count;
+
+        if (ReferenceEquals(net, cachedStargateNet)
+            && transmitterCount == cachedTransmitterCount
+            && batteryCount == cachedBatteryCount
+            && powerCompCount == cachedPowerCompCount
+            && cachedStargateTick >= 0
+            && now - cachedStargateTick < StargateCacheIntervalTicks)
         {
-            if (battery?.parent?.def?.defName == "Stargate")
-                return true;
+            return cachedStargateOnGrid;
         }
 
-        foreach (var powerComp in PowerNet.powerComps)
+        bool found = false;
+
+        for (int i = 0; i < transmitterCount; i++)
         {
-            if (powerComp?.parent?.def?.defName == "Stargate")
-                return true;
+            if (net.transmitters[i]?.parent?.def?.defName == "Stargate")
+            {
+                found = true;
+                break;
+            }
         }
 
-        return false;
+        if (!found)
+        {
+            for (int i = 0; i < batteryCount; i++)
+            {
+                if (net.batteryComps[i]?.parent?.def?.defName == "Stargate")
+                {
+                    found = true;
+                    break;
+                }
+            }
+        }
+
+        if (!found)
+        {
+            for (int i = 0; i < powerCompCount; i++)
+            {
+                if (net.powerComps[i]?.parent?.def?.defName == "Stargate")
+                {
+                    found = true;
+                    break;
+                }
+            }
+        }
+
+        cachedStargateNet = net;
+        cachedTransmitterCount = transmitterCount;
+        cachedBatteryCount = batteryCount;
+        cachedPowerCompCount = powerCompCount;
+        cachedStargateTick = now;
+        cachedStargateOnGrid = found;
+        return found;
     }
 
     private bool detectSolarFlare()
@@ -148,8 +201,9 @@ public class CompZPMBattery : CompPowerBattery
         }
 
         bool isRoofed = parent.Spawned && parent.Map.roofGrid.Roofed(parent.Position);
+        bool stargateOnGrid = StargateOnGrid();
 
-        if (StargateOnGrid() && isRoofed)
+        if (stargateOnGrid && isRoofed)
         {
             float drop = lastStoredEnergy - StoredEnergy;
 
@@ -171,7 +225,7 @@ public class CompZPMBattery : CompPowerBattery
         ApplyIncomingDarkEnergy();
 
         // Both reserves discharge together; exposure retains its 250-tick cadence.
-        HandleDarkEnergyMechanics();
+        HandleDarkEnergyMechanics(1, stargateOnGrid);
 
         if (parent.IsHashIntervalTick(250))
         {
@@ -243,14 +297,14 @@ public class CompZPMBattery : CompPowerBattery
         darkEnergyReserve = Mathf.Min(maxDarkEnergy, darkEnergyReserve + amount);
     }
 
-    private void HandleDarkEnergyMechanics(int elapsedTicks = 1)
+    private void HandleDarkEnergyMechanics(int elapsedTicks = 1, bool? stargateOnGrid = null)
     {
         if (darkEnergyReserve > maxDarkEnergy)
         {
             darkEnergyReserve = maxDarkEnergy;
         }
 
-        if (StargateOnGrid()) return;
+        if (stargateOnGrid ?? StargateOnGrid()) return;
 
         float beforeDrain = Mathf.Max(StoredEnergy, lastStoredEnergy);
         float surplusWd = PowerNet != null ? PowerNet.CurrentEnergyGainRate() : 0f;
