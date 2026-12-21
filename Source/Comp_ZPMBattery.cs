@@ -101,6 +101,35 @@ public class CompZPMBattery : CompPowerBattery
         lastStoredEnergy = StoredEnergy;
     }
 
+    internal static bool HasStargateOnNet(PowerNet net)
+    {
+        for (int i = 0; i < net.transmitters.Count; i++)
+        {
+            if (net.transmitters[i]?.parent?.def?.defName == "Stargate")
+            {
+                return true;
+            }
+        }
+
+        for (int i = 0; i < net.batteryComps.Count; i++)
+        {
+            if (net.batteryComps[i]?.parent?.def?.defName == "Stargate")
+            {
+                return true;
+            }
+        }
+
+        for (int i = 0; i < net.powerComps.Count; i++)
+        {
+            if (net.powerComps[i]?.parent?.def?.defName == "Stargate")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // A Stargate anywhere on the same PowerNet stabilizes the ZPM.
     // It suppresses the dark-energy mechanics and the normal battery
     // short-circuit discharge, but NOT the exposed-to-air discharge.
@@ -129,40 +158,7 @@ public class CompZPMBattery : CompPowerBattery
             return cachedStargateOnGrid;
         }
 
-        bool found = false;
-
-        for (int i = 0; i < transmitterCount; i++)
-        {
-            if (net.transmitters[i]?.parent?.def?.defName == "Stargate")
-            {
-                found = true;
-                break;
-            }
-        }
-
-        if (!found)
-        {
-            for (int i = 0; i < batteryCount; i++)
-            {
-                if (net.batteryComps[i]?.parent?.def?.defName == "Stargate")
-                {
-                    found = true;
-                    break;
-                }
-            }
-        }
-
-        if (!found)
-        {
-            for (int i = 0; i < powerCompCount; i++)
-            {
-                if (net.powerComps[i]?.parent?.def?.defName == "Stargate")
-                {
-                    found = true;
-                    break;
-                }
-            }
-        }
+        bool found = HasStargateOnNet(net);
 
         cachedStargateNet = net;
         cachedTransmitterCount = transmitterCount;
