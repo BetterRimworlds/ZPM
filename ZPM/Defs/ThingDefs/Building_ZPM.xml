@@ -40,7 +40,6 @@
                 <shortCircuitInRain>false</shortCircuitInRain>
                 <exposedDischargeMultiplier>10</exposedDischargeMultiplier>
             </li>
-            <li Class="CompProperties_Flickable"/>
         </comps>
         <size>(1,2)</size>
         <costList>
