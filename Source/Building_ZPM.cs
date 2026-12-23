@@ -17,11 +17,13 @@ using Verse;
 namespace BetterRimworlds.ZPM;
 
 [StaticConstructorOnStartup]
-class Building_ZPM : Building
+public class Building_ZPM : Building
 {
-    private static Dictionary<string, Graphic> chargeGraphics = new Dictionary<string, Graphic>();
+    private static readonly Dictionary<string, Graphic> chargeGraphics = new Dictionary<string, Graphic>();
 
-    CompZPMBattery zpmPower = null!;
+    private CompZPMBattery? zpmPower;
+
+    private CompZPMBattery? ZpmPower => this.zpmPower ??= base.GetComp<CompZPMBattery>();
 
     static Building_ZPM()
     {
@@ -33,18 +35,15 @@ class Building_ZPM : Building
         string[] powerStates = { "Depleted", "25%", "50%", "75%", "Full" };
         foreach (var powerState in powerStates)
         {
-            var graphic = new Graphic_Single();
-        #if RIMWORLD12
-            var request = new GraphicRequest(Type.GetType("Graphic_Single"),
-                $"Things/Buildings/ZPM-{powerState}", ShaderDatabase.DefaultShader, new Vector2(1, 2), Color.white,
-                Color.white, new GraphicData(), 0, null);
-        #else
-            var request = new GraphicRequest(Type.GetType("Graphic_Single"),
-                $"Things/Buildings/ZPM-{powerState}", ShaderDatabase.DefaultShader, new Vector2(1, 2), Color.white,
-                Color.white, new GraphicData(), 0, null, null);
-        #endif
-            graphic.Init(request);
-            chargeGraphics.Add(powerState, graphic);
+            chargeGraphics.Add(
+                powerState,
+                GraphicDatabase.Get<Graphic_Single>(
+                    $"Things/Buildings/ZPM-{powerState}",
+                    ShaderDatabase.DefaultShader,
+                    new Vector2(1, 2),
+                    Color.white
+                )
+            );
         }
     }
 
@@ -64,7 +63,13 @@ class Building_ZPM : Building
     {
         get
         {
-            var chargePercent = (int) (this.zpmPower.StoredEnergyPct * 100);
+            var battery = this.ZpmPower;
+            if (battery == null)
+            {
+                return base.Graphic;
+            }
+
+            var chargePercent = (int)(battery.StoredEnergyPct * 100);
             return chargePercent switch
             {
                 <= 10 => Building_ZPM.chargeGraphics["Depleted"],

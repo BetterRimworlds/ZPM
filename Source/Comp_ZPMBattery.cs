@@ -71,12 +71,23 @@ public class CompZPMBattery : CompPowerBattery
         }
     }
 
+    public override void Initialize(CompProperties props)
+    {
+        base.Initialize(props);
+        RecalculateMaxDarkEnergy();
+    }
+
     public override void PostSpawnSetup(bool respawningAfterLoad)
     {
         base.PostSpawnSetup(respawningAfterLoad);
+        RecalculateMaxDarkEnergy();
+    }
 
+    private void RecalculateMaxDarkEnergy()
+    {
         // Dark Energy cap is 2× battery watt-days (25,000 → 50,000). Always
-        // recompute so older saves that stored 1.25× (31,250) pick up the new max.
+        // recompute so older saves that stored 1.25× (31,250) pick up the new max,
+        // and unspawned/minified ZPMs have a valid cap before SpawnSetup runs.
         maxDarkEnergy = (int)Math.Ceiling(Props.storedEnergyMax * 2f);
         if (darkEnergyReserve > maxDarkEnergy)
         {
@@ -196,7 +207,7 @@ public class CompZPMBattery : CompPowerBattery
             return;
         }
 
-        bool isRoofed = parent.Spawned && parent.Map.roofGrid.Roofed(parent.Position);
+        bool isRoofed = parent.Spawned && parent.Map != null && parent.Map.roofGrid.Roofed(parent.Position);
         bool stargateOnGrid = StargateOnGrid();
 
         if (stargateOnGrid && isRoofed)
@@ -333,8 +344,9 @@ public class CompZPMBattery : CompPowerBattery
 
     private void CheckExposedDischarge()
     {
-        // Only check if battery is charged and can potentially discharge
-        if (StoredEnergy <= 0f) return;
+        // Only check if spawned on a map, charged, and can potentially discharge.
+        // Minified/carried ZPMs are unspawned (parent.Map is null).
+        if (!parent.Spawned || parent.Map == null || StoredEnergy <= 0f) return;
 
         bool isRoofed = parent.Map.roofGrid.Roofed(parent.Position);
 
@@ -565,6 +577,11 @@ public class CompZPMBattery : CompPowerBattery
         Scribe_Values.Look(ref maxDarkEnergy, "maxDarkEnergy", -1);
         Scribe_Values.Look(ref lastStoredEnergy, "lastStoredEnergy", -1f);
         Scribe_Values.Look(ref pendingStoredEnergy, "pendingStoredEnergy", 0f);
+
+        if (Scribe.mode == LoadSaveMode.PostLoadInit)
+        {
+            RecalculateMaxDarkEnergy();
+        }
     }
 
     public override string CompInspectStringExtra()
