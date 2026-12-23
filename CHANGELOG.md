@@ -1,6 +1,13 @@
-## Unreleased
+## v2.3.0
 
-* **[2026-09-06]** Added `CompZPMBattery.SetFullyDepleted()` to zero stored watt-days and Dark Energy. `SetStoredEnergyPct(0)` still leaves the Dark Energy reserve intact.
+* **[2026-12-23 08:33:12 -05]** Fixed NullReferenceException and invisible sprite on minified ZPMs.
+* **[2026-12-21 19:42:00 -05]** Added project agent notes in AGENTS.md adapted from PoluxKeeper.
+* **[2026-12-21 19:13:00 -05]** Removed CompProperties_Flickable from ArchotechZPM.
+* **[2026-12-21 18:59:00 -05]** Suppressed ShortCircuit incidents only on Stargate-stabilized ZPM grids.
+* **[2026-12-17 15:58:46 -05]** Cache StargateOnGrid result to avoid per-tick PowerNet scans
+* **[2026-10-26 04:45:45 -05]** Synchronize ZPM reserves with accelerating power depletion
+* **[2026-10-26 04:38:57 -05]** Add RimWorld 1.7 build target and simplify build script
+* **[2026-09-06 08:12:01 -05]** Restore 100% ZPM charge efficiency with normal ticking and document storage model
 
 ## v2.2.0
 
